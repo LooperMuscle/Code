@@ -4,6 +4,7 @@ import copy
 import itertools
 import math
 import os
+from collections import deque
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, Sequence
 
@@ -11,7 +12,8 @@ import tqdm
 from loguru import logger
 
 from holosoma.agents.base_algo.base_algo import BaseAlgo
-from holosoma.agents.fast_sac.fast_sac import Actor, CNNActor, CNNCritic, Critic
+from holosoma.agents.fast_sac.composed_pi import FastSACComposedPiActor
+from holosoma.agents.fast_sac.fast_sac import Actor, CNNActor, CNNCritic, ComposedPiCritic, Critic
 from holosoma.agents.fast_sac.fast_sac_utils import (
     EmpiricalNormalization,
     SimpleReplayBuffer,
@@ -190,6 +192,12 @@ class FastSACAgent(BaseAlgo):
         device = self.device
         env = self.env
 
+        self._use_composed_pi = args.policy_type == "composed_pi"
+        if args.policy_type not in {"mlp", "composed_pi"}:
+            raise ValueError("FastSAC only supports policy_type in {'mlp', 'composed_pi'}.")
+        if self._use_composed_pi and args.use_cnn_encoder:
+            raise ValueError("composed_pi does not support CNN encoder.")
+
         algo_obs_dim_dict = self.env.observation_manager.get_obs_dims()
 
         algo_history_length_dict: Dict[str, int] = {}
@@ -199,8 +207,27 @@ class FastSACAgent(BaseAlgo):
             for term_name in group_cfg.terms:
                 algo_history_length_dict[term_name] = history_len
 
-        actor_obs_keys = self.config.actor_obs_keys
-        critic_obs_keys = self.config.critic_obs_keys
+        actor_obs_keys = list(self.config.actor_obs_keys)
+        critic_obs_keys = list(self.config.critic_obs_keys)
+        if self._use_composed_pi:
+            if (
+                args.composed_pi.gate_input_mode != "full_obs"
+                and "gate_obs" in algo_obs_dim_dict
+                and "gate_obs" not in actor_obs_keys
+            ):
+                actor_obs_keys.append("gate_obs")
+            if (
+                args.composed_pi.advanced_enabled
+                and args.composed_pi.enable_expert_loss
+                and "expert_obs" in algo_obs_dim_dict
+                and "expert_obs" not in actor_obs_keys
+            ):
+                actor_obs_keys.append("expert_obs")
+            # Keep wrapped env observation concatenation in sync with selected obs keys.
+            self.env._actor_obs_keys = actor_obs_keys
+            self.env._critic_obs_keys = critic_obs_keys
+        self.actor_obs_keys = actor_obs_keys
+        self.critic_obs_keys = critic_obs_keys
 
         n_act = self.env.robot_config.actions_dim
 
@@ -258,38 +285,62 @@ class FastSACAgent(BaseAlgo):
         else:
             actor_mlp_obs_keys = list(actor_obs_keys)
             critic_mlp_obs_keys = list(critic_obs_keys)
-        actor_cls, critic_cls = (CNNActor, CNNCritic) if args.use_cnn_encoder else (Actor, Critic)
+        critic_cls = CNNCritic if args.use_cnn_encoder else Critic
+        if self._use_composed_pi and args.critic_use_expert_heads and not args.use_cnn_encoder:
+            critic_cls = ComposedPiCritic
+        actor_cls = FastSACComposedPiActor if self._use_composed_pi else (CNNActor if args.use_cnn_encoder else Actor)
+
+        actor_kwargs = {
+            "obs_indices": self.actor_obs_indices,
+            "obs_keys": actor_mlp_obs_keys,
+            "n_act": n_act,
+            "num_envs": env.num_envs,
+            "device": device,
+            "hidden_dim": args.actor_hidden_dim,
+            "log_std_max": args.log_std_max,
+            "log_std_min": args.log_std_min,
+            "use_tanh": args.use_tanh,
+            "use_layer_norm": args.use_layer_norm,
+            "action_scale": action_scale,
+            "action_bias": action_bias,
+            "encoder_obs_key": args.encoder_obs_key,
+            "encoder_obs_shape": args.encoder_obs_shape,
+        }
+        if self._use_composed_pi:
+            dof_names, lower_dof_names, upper_dof_names, num_feet = self._resolve_composed_pi_robot_info()
+            actor_kwargs["composed_pi"] = args.composed_pi
+            actor_kwargs["dof_names"] = dof_names
+            actor_kwargs["lower_dof_names"] = lower_dof_names
+            actor_kwargs["upper_dof_names"] = upper_dof_names
+            actor_kwargs["num_feet"] = num_feet
 
         self.actor = actor_cls(
-            obs_indices=self.actor_obs_indices,
-            obs_keys=actor_mlp_obs_keys,
-            n_act=n_act,
-            num_envs=env.num_envs,
-            device=device,
-            hidden_dim=args.actor_hidden_dim,
-            log_std_max=args.log_std_max,
-            log_std_min=args.log_std_min,
-            use_tanh=args.use_tanh,
-            use_layer_norm=args.use_layer_norm,
-            action_scale=action_scale,
-            action_bias=action_bias,
-            encoder_obs_key=args.encoder_obs_key,
-            encoder_obs_shape=args.encoder_obs_shape,
+            **actor_kwargs,
         )
+        critic_kwargs = {
+            "obs_indices": self.critic_obs_indices,
+            "obs_keys": critic_mlp_obs_keys,
+            "n_act": n_act,
+            "num_atoms": args.num_atoms,
+            "v_min": args.v_min,
+            "v_max": args.v_max,
+            "hidden_dim": args.critic_hidden_dim,
+            "device": device,
+            "use_layer_norm": args.use_layer_norm,
+            "num_q_networks": args.num_q_networks,
+            "encoder_obs_key": args.encoder_obs_key,
+            "encoder_obs_shape": args.encoder_obs_shape,
+        }
+        if critic_cls is ComposedPiCritic:
+            critic_kwargs["num_primitives"] = args.composed_pi.num_primitives
+
         self.qnet = critic_cls(
-            obs_indices=self.critic_obs_indices,
-            obs_keys=critic_mlp_obs_keys,
-            n_act=n_act,
-            num_atoms=args.num_atoms,
-            v_min=args.v_min,
-            v_max=args.v_max,
-            hidden_dim=args.critic_hidden_dim,
-            device=device,
-            use_layer_norm=args.use_layer_norm,
-            num_q_networks=args.num_q_networks,
-            encoder_obs_key=args.encoder_obs_key,
-            encoder_obs_shape=args.encoder_obs_shape,
+            **critic_kwargs,
         )
+        self._critic_use_expert_heads = bool(
+            self._use_composed_pi and args.critic_use_expert_heads and critic_cls is ComposedPiCritic
+        )
+        self._critic_expert_weighted_loss = bool(args.critic_expert_weighted_loss and self._critic_use_expert_heads)
 
         print(self.actor)
         print(self.qnet)
@@ -298,41 +349,65 @@ class FastSACAgent(BaseAlgo):
         self.policy = self.actor.explore
 
         self.qnet_target = critic_cls(
-            obs_indices=self.critic_obs_indices,
-            obs_keys=critic_mlp_obs_keys,
-            n_act=n_act,
-            num_atoms=args.num_atoms,
-            v_min=args.v_min,
-            v_max=args.v_max,
-            hidden_dim=args.critic_hidden_dim,
-            device=device,
-            use_layer_norm=args.use_layer_norm,
-            num_q_networks=args.num_q_networks,
-            encoder_obs_key=args.encoder_obs_key,
-            encoder_obs_shape=args.encoder_obs_shape,
+            **critic_kwargs,
         )
         self.qnet_target.load_state_dict(self.qnet.state_dict())
 
-        self.q_optimizer = optim.AdamW(
-            list(self.qnet.parameters()),
-            lr=args.critic_learning_rate,
-            weight_decay=args.weight_decay,
-            fused=True,
-            betas=(0.9, 0.95),
-        )
-        self.actor_optimizer = optim.AdamW(
-            list(self.actor.parameters()),
-            lr=args.actor_learning_rate,
-            weight_decay=args.weight_decay,
-            fused=True,
-            betas=(0.9, 0.95),
-        )
+        fused_ok = isinstance(device, torch.device) and device.type == "cuda"
+        try:
+            self.q_optimizer = optim.AdamW(
+                list(self.qnet.parameters()),
+                lr=args.critic_learning_rate,
+                weight_decay=args.weight_decay,
+                fused=fused_ok,
+                betas=(0.9, 0.95),
+            )
+        except TypeError:
+            self.q_optimizer = optim.AdamW(
+                list(self.qnet.parameters()),
+                lr=args.critic_learning_rate,
+                weight_decay=args.weight_decay,
+                betas=(0.9, 0.95),
+            )
 
-        self.target_entropy = -n_act * args.target_entropy_ratio
-        self.alpha_optimizer = optim.AdamW([self.log_alpha], lr=args.alpha_learning_rate, fused=True, betas=(0.9, 0.95))
+        actor_params: list[dict[str, object]] | list[nn.Parameter] = list(self.actor.parameters())
+        if self._use_composed_pi and hasattr(self.actor, "get_optimizer_param_groups"):
+            actor_params = self.actor.get_optimizer_param_groups(args.actor_learning_rate)
+        try:
+            self.actor_optimizer = optim.AdamW(
+                actor_params,
+                lr=args.actor_learning_rate,
+                weight_decay=args.weight_decay,
+                fused=fused_ok,
+                betas=(0.9, 0.95),
+            )
+        except TypeError:
+            self.actor_optimizer = optim.AdamW(
+                actor_params,
+                lr=args.actor_learning_rate,
+                weight_decay=args.weight_decay,
+                betas=(0.9, 0.95),
+            )
+
+        self._target_entropy_ratio = float(args.target_entropy_ratio)
+        self.target_entropy = -n_act * self._target_entropy_ratio
+        try:
+            self.alpha_optimizer = optim.AdamW(
+                [self.log_alpha],
+                lr=args.alpha_learning_rate,
+                fused=fused_ok,
+                betas=(0.9, 0.95),
+            )
+        except TypeError:
+            self.alpha_optimizer = optim.AdamW(
+                [self.log_alpha],
+                lr=args.alpha_learning_rate,
+                betas=(0.9, 0.95),
+            )
 
         logger.info(f"actor_obs_dim: {actor_obs_dim}, critic_obs_dim: {critic_obs_dim}")
 
+        num_experts = args.composed_pi.num_primitives if self._use_composed_pi else None
         self.rb = SimpleReplayBuffer(
             n_env=env.num_envs,
             buffer_size=args.buffer_size,
@@ -342,7 +417,26 @@ class FastSACAgent(BaseAlgo):
             n_steps=args.num_steps,
             gamma=args.gamma,
             device=device,
+            num_experts=num_experts,
+            expert_replay_max_age=args.expert_replay_max_age,
+            expert_replay_age_tau=args.expert_replay_age_tau,
+            replay_recent_ratio=args.replay_recent_ratio,
+            replay_recent_steps=args.replay_recent_steps,
+            expert_replay_use_td_error=args.expert_replay_use_td_error,
+            expert_replay_td_error_alpha=args.expert_replay_td_error_alpha,
+            expert_replay_td_error_eps=args.expert_replay_td_error_eps,
+            expert_deferred_enable=args.expert_deferred_enable,
+            expert_deferred_unlock_start_fraction=args.expert_deferred_unlock_start_fraction,
+            expert_deferred_unlock_end_fraction=args.expert_deferred_unlock_end_fraction,
+            expert_deferred_unlock_max_ratio=args.expert_deferred_unlock_max_ratio,
+            expert_deferred_holdout_max_ratio=args.expert_deferred_holdout_max_ratio,
+            expert_deferred_holdout_end_fraction=args.expert_deferred_holdout_end_fraction,
         )
+
+        self._expert_assign_top_k = int(args.expert_assign_top_k)
+        self._expert_assign_min_fraction = float(args.expert_assign_min_fraction)
+        self._expert_deferred_enable = bool(args.expert_deferred_enable)
+        self._expert_deferred_body_ratio_threshold = float(args.expert_deferred_body_ratio_threshold)
 
         if args.use_symmetry:
             # using env._env is not really ideal..
@@ -351,6 +445,86 @@ class FastSACAgent(BaseAlgo):
         # Synchronize model parameters across GPUs for consistent initialization
         if self.is_multi_gpu:
             self._synchronize_model_parameters()
+
+    def _resolve_composed_pi_robot_info(
+        self,
+    ) -> tuple[list[str] | None, list[str] | None, list[str] | None, int | None]:
+        dof_names: list[str] | None = None
+        lower_dof_names: list[str] | None = None
+        upper_dof_names: list[str] | None = None
+        num_feet: int | None = None
+        try:
+            dof_names = list(self.env.robot_config.dof_names)
+        except Exception:
+            pass
+        if dof_names:
+            lower_dof_names = [
+                name for name in dof_names if any(k in name.lower() for k in ("hip", "knee", "ankle"))
+            ]
+            upper_dof_names = [name for name in dof_names if name not in lower_dof_names]
+            num_feet = sum(1 for name in dof_names if "ankle_roll" in name.lower())
+            if num_feet <= 0:
+                num_feet = 2
+        return dof_names, lower_dof_names, upper_dof_names, num_feet
+
+    @torch.no_grad()
+    def _get_gate_weights_for_obs(self, obs: torch.Tensor) -> torch.Tensor | None:
+        if not self._critic_use_expert_heads:
+            return None
+        if not hasattr(self.actor, "get_last_gate_weights"):
+            return None
+        _ = self.actor(obs)
+        gate_weights = self.actor.get_last_gate_weights()
+        return gate_weights
+
+    @torch.no_grad()
+    def _compute_expert_assignment(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None:
+        if not self._use_composed_pi or not hasattr(self.actor, "get_last_expert_contrib"):
+            return None
+        contrib = self.actor.get_last_expert_contrib()
+        if contrib is None or contrib.numel() == 0:
+            return None
+        contrib = contrib.clamp_min(0.0)
+        num_experts = contrib.shape[1]
+        top_k = min(max(1, self._expert_assign_top_k), num_experts)
+        resp_sum = contrib.sum(dim=1, keepdim=True).clamp_min(1e-8)
+        resp_frac = contrib / resp_sum
+        top_frac, top_idx = torch.topk(resp_frac, k=top_k, dim=1)
+        keep = top_frac >= self._expert_assign_min_fraction
+        keep[:, 0] = True
+        top_idx = torch.where(keep, top_idx, torch.full_like(top_idx, -1))
+        priority = torch.where(keep, top_frac, torch.zeros_like(top_frac))
+        if self._expert_deferred_enable:
+            deferred_mask = keep & (top_frac >= self._expert_deferred_body_ratio_threshold)
+        else:
+            deferred_mask = torch.zeros_like(keep, dtype=torch.bool)
+        return top_idx.detach(), priority.detach(), deferred_mask.detach()
+
+    def _resolve_target_entropy_ratio(self, progress: float) -> float:
+        schedule = self.config.target_entropy_ratio_schedule
+        boundaries = self.config.target_entropy_ratio_schedule_boundaries
+        if not schedule:
+            return float(self.config.target_entropy_ratio)
+        if len(schedule) != len(boundaries) + 1:
+            logger.warning("Ignoring target_entropy_ratio_schedule due to invalid schedule/boundary lengths.")
+            return float(self.config.target_entropy_ratio)
+        ratio = schedule[0]
+        for i, boundary in enumerate(boundaries):
+            if progress >= boundary:
+                ratio = schedule[i + 1]
+            else:
+                break
+        return float(ratio)
+
+    def _maybe_update_target_entropy(self) -> None:
+        if self.config.num_learning_iterations <= 0:
+            progress = 1.0
+        else:
+            progress = self.global_step / float(self.config.num_learning_iterations)
+        ratio = self._resolve_target_entropy_ratio(progress)
+        if ratio != self._target_entropy_ratio:
+            self._target_entropy_ratio = ratio
+            self.target_entropy = -self.env.robot_config.actions_dim * ratio
 
     @contextmanager
     def _maybe_amp(self):
@@ -422,23 +596,65 @@ class FastSACAgent(BaseAlgo):
 
             with torch.no_grad():
                 next_state_actions, next_state_log_probs = actor.get_actions_and_log_probs(next_observations)
+                gate_weights_next = None
+                if self._critic_use_expert_heads:
+                    gate_weights_next = actor.get_last_gate_weights()
                 discount = args.gamma ** data["next"]["effective_n_steps"]
 
-                target_distributions = qnet_target.projection(
-                    next_critic_observations,
-                    next_state_actions,
-                    rewards - discount * bootstrap * self.log_alpha.exp() * next_state_log_probs,
-                    bootstrap,
-                    discount,
-                )
+                target_rewards = rewards - discount * bootstrap * self.log_alpha.exp() * next_state_log_probs
+                if self._critic_expert_weighted_loss and hasattr(qnet_target, "projection_per_expert"):
+                    target_distributions = qnet_target.projection_per_expert(
+                        next_critic_observations,
+                        next_state_actions,
+                        target_rewards,
+                        bootstrap,
+                        discount,
+                    )
+                else:
+                    target_distributions = qnet_target.projection(
+                        next_critic_observations,
+                        next_state_actions,
+                        target_rewards,
+                        bootstrap,
+                        discount,
+                        gate_weights_next,
+                    )
                 target_values = qnet_target.get_value(target_distributions)
                 target_value_max = target_values.max()
                 target_value_min = target_values.min()
 
-            q_outputs = qnet(critic_observations, actions)
-            critic_log_probs = F.log_softmax(q_outputs, dim=-1)
-            critic_losses = -torch.sum(target_distributions * critic_log_probs, dim=-1)
-            qf_loss = critic_losses.mean(dim=1).sum(dim=0)
+            if self._critic_expert_weighted_loss and "expert_contrib" in data and hasattr(qnet, "forward_per_expert"):
+                expert_weights = data["expert_contrib"].clamp_min(0.0)
+                expert_weights = expert_weights / expert_weights.sum(dim=1, keepdim=True).clamp_min(1e-8)
+                q_outputs = qnet.forward_per_expert(critic_observations, actions)
+                critic_log_probs = F.log_softmax(q_outputs, dim=-1)
+                critic_losses = -torch.sum(target_distributions * critic_log_probs, dim=-1)
+                weighted_losses = critic_losses * expert_weights.unsqueeze(0)
+                qf_loss = weighted_losses.sum(dim=2).mean(dim=1).sum(dim=0)
+            else:
+                gate_weights = None
+                if self._critic_use_expert_heads:
+                    gate_weights = self._get_gate_weights_for_obs(data["observations"])
+                q_outputs = qnet(critic_observations, actions, gate_weights)
+                critic_log_probs = F.log_softmax(q_outputs, dim=-1)
+                critic_losses = -torch.sum(target_distributions * critic_log_probs, dim=-1)
+                qf_loss = critic_losses.mean(dim=1).sum(dim=0)
+
+            if (
+                self.config.expert_replay_use_td_error
+                and "buffer_env_ids" in data
+                and "buffer_indices" in data
+                and hasattr(self.rb, "update_td_error")
+            ):
+                q_probs = F.softmax(q_outputs, dim=-1)
+                q_mean = qnet.get_value(q_probs).mean(dim=0)
+                t_mean = qnet_target.get_value(target_distributions).mean(dim=0)
+                if q_mean.ndim > 1:
+                    q_mean = q_mean.mean(dim=-1)
+                if t_mean.ndim > 1:
+                    t_mean = t_mean.mean(dim=-1)
+                td_error = (q_mean - t_mean).abs().detach()
+                self.rb.update_td_error(data["buffer_env_ids"], data["buffer_indices"], td_error)
 
         q_optimizer.zero_grad(set_to_none=True)
         scaler.scale(qf_loss).backward()
@@ -501,14 +717,34 @@ class FastSACAgent(BaseAlgo):
                 # Compute policy entropy (negative log probability)
                 policy_entropy = -log_probs.mean()
 
-            q_outputs = qnet(critic_observations, actions)
+            gate_weights = None
+            if self._critic_use_expert_heads and hasattr(actor, "get_last_gate_weights"):
+                gate_weights = actor.get_last_gate_weights()
+            q_outputs = qnet(critic_observations, actions, gate_weights)
             q_probs = F.softmax(q_outputs, dim=-1)
             q_values = qnet.get_value(q_probs)
             qf_value = q_values.mean(dim=0)
-            actor_loss = (self.log_alpha.exp().detach() * log_probs - qf_value).mean()
+            rl_loss = (self.log_alpha.exp().detach() * log_probs - qf_value).mean()
+
+            if self._use_composed_pi and hasattr(actor, "get_gate_lb_term"):
+                gate_lb_term, _ = actor.get_gate_lb_term()
+                rl_loss = rl_loss + gate_lb_term
+            expert_loss = torch.tensor(0.0, device=self.device)
+            if self._use_composed_pi and hasattr(actor, "get_expert_loss_term") and "raw_observations" in data:
+                expert_loss = actor.get_expert_loss_term(data["raw_observations"])
+            actor_loss = rl_loss + expert_loss
 
         actor_optimizer.zero_grad(set_to_none=True)
-        scaler.scale(actor_loss).backward()
+        retain_graph = bool(expert_loss.requires_grad and expert_loss.detach().item() != 0.0)
+        scaler.scale(rl_loss).backward(retain_graph=retain_graph)
+        if self._use_composed_pi and hasattr(actor, "get_expert_trunk_params"):
+            scale = float(getattr(actor.config, "expert_rl_grad_scale", 1.0))
+            if scale < 0.999:
+                for param in actor.get_expert_trunk_params():
+                    if param.grad is not None:
+                        param.grad.mul_(scale)
+        if retain_graph:
+            scaler.scale(expert_loss).backward()
 
         if self.is_multi_gpu:
             self._all_reduce_model_grads(actor)
@@ -538,10 +774,23 @@ class FastSACAgent(BaseAlgo):
         Sample a large batch once and split it into smaller batches for each update.
         This reduces sampling overhead by `num_updates` and normalization overhead by `num_updates`.
         """
-        # Sample a large batch (batch_size * num_updates)
         large_batch_size = batch_size * num_updates
-        large_data = self.rb.sample(large_batch_size)
+        if self._use_composed_pi and hasattr(self.rb, "sample_muscle"):
+            large_data = self.rb.sample_muscle(large_batch_size)
+        elif (
+            self._use_composed_pi
+            and self.config.expert_replay_mode == "quota_contrib"
+            and hasattr(self.rb, "sample_quota")
+        ):
+            large_data = self.rb.sample_quota(
+                large_batch_size,
+                alpha=self.config.expert_replay_alpha,
+                mix=self.config.expert_replay_mix,
+            )
+        else:
+            large_data = self.rb.sample(large_batch_size)
         samples_per_update = batch_size * self.env.num_envs
+        raw_observations = large_data["observations"]
 
         if self.config.use_symmetry:
             samples_per_update *= 2
@@ -551,24 +800,24 @@ class FastSACAgent(BaseAlgo):
             augmented_large_data["observations"] = self.symmetry_utils.augment_observations(
                 obs=large_data["observations"],
                 env=self.env,
-                obs_list=self.config.actor_obs_keys,
+                obs_list=self.actor_obs_keys,
             )
             augmented_large_data["actions"] = self.symmetry_utils.augment_actions(actions=large_data["actions"])
             assert isinstance(augmented_large_data["next"], dict)
             augmented_large_data["next"]["observations"] = self.symmetry_utils.augment_observations(
                 obs=large_data["next"]["observations"],
                 env=self.env,
-                obs_list=self.config.actor_obs_keys,
+                obs_list=self.actor_obs_keys,
             )
             augmented_large_data["critic_observations"] = self.symmetry_utils.augment_observations(
                 obs=large_data["critic_observations"],
                 env=self.env,
-                obs_list=self.config.critic_obs_keys,
+                obs_list=self.critic_obs_keys,
             )
             augmented_large_data["next"]["critic_observations"] = self.symmetry_utils.augment_observations(
                 obs=large_data["next"]["critic_observations"],
                 env=self.env,
-                obs_list=self.config.critic_obs_keys,
+                obs_list=self.critic_obs_keys,
             )
 
             # Calculate augmentation factor and repeat non-augmented data
@@ -584,6 +833,7 @@ class FastSACAgent(BaseAlgo):
 
             # Override large_data
             large_data = augmented_large_data
+            raw_observations = large_data["observations"]
 
         # Normalize all data once
         large_data["observations"] = normalize_obs(large_data["observations"])
@@ -602,6 +852,7 @@ class FastSACAgent(BaseAlgo):
             batch_data = TensorDict(
                 {
                     "observations": large_data["observations"][start_idx:end_idx],
+                    "raw_observations": raw_observations[start_idx:end_idx],
                     "actions": large_data["actions"][start_idx:end_idx],
                     "next": {
                         "rewards": large_data["next"]["rewards"][start_idx:end_idx],
@@ -615,6 +866,12 @@ class FastSACAgent(BaseAlgo):
                 batch_size=samples_per_update,
             )
             batch_data["next"]["critic_observations"] = large_data["next"]["critic_observations"][start_idx:end_idx]
+            if "expert_contrib" in large_data:
+                batch_data["expert_contrib"] = large_data["expert_contrib"][start_idx:end_idx]
+            if "buffer_env_ids" in large_data:
+                batch_data["buffer_env_ids"] = large_data["buffer_env_ids"][start_idx:end_idx]
+            if "buffer_indices" in large_data:
+                batch_data["buffer_indices"] = large_data["buffer_indices"][start_idx:end_idx]
 
             prepared_batches.append(batch_data)
 
@@ -647,7 +904,8 @@ class FastSACAgent(BaseAlgo):
     def learn(self) -> None:
         args = self.config
         device = self.device
-        if args.compile:
+        use_compile = args.compile and not self._use_composed_pi
+        if use_compile:
             update_main = torch.compile(self._update_main)
             update_pol = torch.compile(self._update_pol)
             policy = torch.compile(self.policy)
@@ -676,6 +934,16 @@ class FastSACAgent(BaseAlgo):
         pbar = tqdm.tqdm(total=args.num_learning_iterations, initial=self.global_step)
 
         while self.global_step <= args.num_learning_iterations:
+            self._maybe_update_target_entropy()
+            if hasattr(self.rb, "set_training_progress"):
+                if args.num_learning_iterations > 0:
+                    progress = self.global_step / float(args.num_learning_iterations)
+                else:
+                    progress = 1.0
+                self.rb.set_training_progress(progress)
+            if self._use_composed_pi and hasattr(self.actor, "set_schedule"):
+                self.actor.set_schedule(self.global_step, args.num_learning_iterations)
+
             # Synchronize curriculum metrics across GPUs before rollout
             if self.is_multi_gpu:
                 self._synchronize_curriculum_metrics()
@@ -718,6 +986,16 @@ class FastSACAgent(BaseAlgo):
                 )
                 transition["critic_observations"] = critic_obs
                 transition["next"]["critic_observations"] = true_next_critic_obs
+                if self._use_composed_pi and hasattr(self.actor, "get_last_expert_contrib"):
+                    expert_contrib = self.actor.get_last_expert_contrib()
+                    if expert_contrib is not None:
+                        transition["expert_contrib"] = expert_contrib.detach()
+                expert_assignment = self._compute_expert_assignment()
+                if expert_assignment is not None:
+                    expert_idx_multi, priority_multi, deferred_multi = expert_assignment
+                    transition["expert_assign_multi"] = expert_idx_multi.detach()
+                    transition["expert_priority_multi"] = priority_multi.detach()
+                    transition["expert_deferred_multi"] = deferred_multi.detach()
 
                 obs = next_obs
                 critic_obs = next_critic_obs
@@ -835,8 +1113,8 @@ class FastSACAgent(BaseAlgo):
         for k in obs_dict:
             obs_dict[k] = obs_dict[k].cpu()
         return {
-            "actor_obs": torch.cat([obs_dict[k] for k in self.config.actor_obs_keys], dim=1),
-            "critic_obs": torch.cat([obs_dict[k] for k in self.config.critic_obs_keys], dim=1),
+            "actor_obs": torch.cat([obs_dict[k] for k in self.actor_obs_keys], dim=1),
+            "critic_obs": torch.cat([obs_dict[k] for k in self.critic_obs_keys], dim=1),
         }
 
     def get_inference_policy(self, device: str | None = None) -> Callable[[dict[str, torch.Tensor]], torch.Tensor]:

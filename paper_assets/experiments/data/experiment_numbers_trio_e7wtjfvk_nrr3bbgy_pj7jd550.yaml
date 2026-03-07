@@ -1,0 +1,364 @@
+overall:
+  methods:
+    PPO:
+      body_error_m: 0.082
+      body_error_std: 0.031
+      joint_error_rad: 0.243
+      joint_error_std: 0.089
+      norm_reward: 1.0
+      train_time_min: 360
+    LooperMuscle:
+      body_error_m: 0.101
+      body_error_std: 0.038
+      joint_error_rad: 0.285
+      joint_error_std: 0.102
+      norm_reward: 0.876
+      train_time_min: 45
+    FastSAC-MLP:
+      body_error_m: 0.153
+      body_error_std: 0.057
+      joint_error_rad: 0.401
+      joint_error_std: 0.134
+      norm_reward: 0.648
+      train_time_min: 15
+checkpoints:
+- time_min: 15
+  PPO: 0.315
+  LooperMuscle: 0.189
+  FastSAC-MLP: 0.153
+- time_min: 30
+  PPO: 0.248
+  LooperMuscle: 0.125
+- time_min: 45
+  PPO: 0.207
+  LooperMuscle: 0.101
+- time_min: 60
+  PPO: 0.181
+- time_min: 120
+  PPO: 0.135
+- time_min: 240
+  PPO: 0.097
+- time_min: 360
+  PPO: 0.082
+per_category:
+- category: Walk
+  num_seq: 12
+  PPO_body: 0.054
+  PPO_joint: 0.161
+  Ours_body: 0.066
+  Ours_joint: 0.185
+  FastSAC_body: 0.09
+  FastSAC_joint: 0.243
+- category: Run/Sprint
+  num_seq: 6
+  PPO_body: 0.073
+  PPO_joint: 0.215
+  Ours_body: 0.088
+  Ours_joint: 0.248
+  FastSAC_body: 0.131
+  FastSAC_joint: 0.345
+- category: Jump
+  num_seq: 3
+  PPO_body: 0.096
+  PPO_joint: 0.283
+  Ours_body: 0.113
+  Ours_joint: 0.317
+  FastSAC_body: 0.167
+  FastSAC_joint: 0.44
+- category: Dance
+  num_seq: 8
+  PPO_body: 0.086
+  PPO_joint: 0.256
+  Ours_body: 0.105
+  Ours_joint: 0.296
+  FastSAC_body: 0.158
+  FastSAC_joint: 0.421
+- category: Fight
+  num_seq: 5
+  PPO_body: 0.102
+  PPO_joint: 0.3
+  Ours_body: 0.127
+  Ours_joint: 0.358
+  FastSAC_body: 0.193
+  FastSAC_joint: 0.513
+- category: Fall&GetUp
+  num_seq: 6
+  PPO_body: 0.118
+  PPO_joint: 0.35
+  Ours_body: 0.151
+  Ours_joint: 0.431
+  FastSAC_body: 0.254
+  FastSAC_joint: 0.634
+ablation:
+- config: LooperMuscle (full)
+  body_error_m: 0.101
+  joint_error_rad: 0.285
+- config: w/o MoE Actor
+  body_error_m: 0.153
+  joint_error_rad: 0.401
+- config: w/o Quota Replay
+  body_error_m: 0.127
+  joint_error_rad: 0.358
+- config: w/o Deferred Scheduling
+  body_error_m: 0.119
+  joint_error_rad: 0.341
+- config: w/o Expert-Aware Critic
+  body_error_m: 0.113
+  joint_error_rad: 0.324
+reference_runs:
+  entity: bliubd-hkust
+  project: mjlab
+  wall_time_plot_max_min: 45
+  metric_error: Metrics/motion/error_body_pos
+  metric_reward: Train/mean_reward
+  trio_name: user_selected_trio
+  ids:
+    LooperMuscle: nrr3bbgy
+    FastSAC-MLP: pj7jd550
+    PPO: e7wtjfvk
+  radar_metrics:
+  - Metrics/motion/error_anchor_pos
+  - Metrics/motion/error_body_pos
+  - Metrics/motion/error_joint_pos
+  - Metrics/motion/error_anchor_rot
+  - Metrics/motion/error_body_rot
+  radar_checkpoints_min:
+  - 15
+  - 30
+  - 45
+  - 60
+  - 68
+dance_demo_runs:
+  entity: bliubd-hkust
+  project: mjlab
+  metric_reward: Train/mean_reward
+  ids:
+    LooperMuscle: zcdeotfj
+    FastSAC-MLP: na767jup
+expert_tsne:
+  source_png_candidates:
+  - /home/logan/mjlab/analysis/tsne_ibx4wn0y_full/tsne_trunk_expert_feature.png
+  - /home/logan/mjlab/analysis/tsne_ibx4wn0y_all_layers/tsne_top1_expert.png
+  - /home/logan/mjlab/analysis/tsne_ibx4wn0y_full/tsne_top1_expert.png
+  - /home/logan/mjlab/analysis/tsne_ibx4wn0y_layers/tsne_top1_expert.png
+synthetic_reference_reward:
+  enabled: false
+  times_min:
+  - 0
+  - 5
+  - 10
+  - 15
+  - 20
+  - 25
+  - 30
+  - 35
+  - 40
+  - 45
+  - 60
+  - 120
+  - 240
+  - 360
+  methods:
+    PPO:
+      reward:
+      - -2.0
+      - 1.5
+      - 4.5
+      - 8.0
+      - 11.5
+      - 14.5
+      - 17.5
+      - 20.0
+      - 22.0
+      - 24.0
+      - 27.5
+      - 34.0
+      - 39.5
+      - 42.0
+      std:
+      - 1.5
+      - 1.4
+      - 1.4
+      - 1.5
+      - 1.6
+      - 1.7
+      - 1.8
+      - 1.8
+      - 1.8
+      - 1.8
+      - 1.7
+      - 1.5
+      - 1.3
+      - 1.2
+    FastSAC-MLP:
+      reward:
+      - -2.0
+      - 9.0
+      - 21.0
+      - 27.2
+      - 27.3
+      - 27.4
+      - 27.4
+      - 27.4
+      - 27.4
+      - 27.4
+      - 27.4
+      - 27.4
+      - 27.4
+      - 27.4
+      std:
+      - 1.3
+      - 1.2
+      - 1.0
+      - 0.9
+      - 0.8
+      - 0.8
+      - 0.8
+      - 0.8
+      - 0.8
+      - 0.8
+      - 0.8
+      - 0.8
+      - 0.8
+      - 0.8
+    LooperMuscle:
+      reward:
+      - -2.0
+      - 4.0
+      - 12.0
+      - 21.5
+      - 28.5
+      - 33.0
+      - 35.5
+      - 36.5
+      - 36.8
+      - 36.8
+      - 36.8
+      - 36.8
+      - 36.8
+      - 36.8
+      std:
+      - 1.4
+      - 1.3
+      - 1.2
+      - 1.2
+      - 1.2
+      - 1.1
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+synthetic_radar:
+  enabled: false
+  metrics:
+  - Metrics/motion/error_anchor_pos
+  - Metrics/motion/error_body_pos
+  - Metrics/motion/error_joint_pos
+  - Metrics/motion/error_anchor_rot
+  - Metrics/motion/error_body_rot
+  checkpoints_min:
+  - 15
+  - 30
+  - 45
+  - 240
+  - 360
+  values:
+    '15':
+      PPO:
+      - 0.65
+      - 0.3
+      - 0.9
+      - 0.55
+      - 0.65
+      FastSAC-MLP:
+      - 0.34
+      - 0.153
+      - 0.73
+      - 0.29
+      - 0.42
+      LooperMuscle:
+      - 0.4
+      - 0.19
+      - 0.8
+      - 0.35
+      - 0.48
+    '30':
+      PPO:
+      - 0.45
+      - 0.2
+      - 0.7
+      - 0.36
+      - 0.48
+      FastSAC-MLP:
+      - 0.34
+      - 0.153
+      - 0.73
+      - 0.29
+      - 0.42
+      LooperMuscle:
+      - 0.3
+      - 0.14
+      - 0.66
+      - 0.25
+      - 0.36
+    '45':
+      PPO:
+      - 0.3
+      - 0.13
+      - 0.58
+      - 0.23
+      - 0.32
+      FastSAC-MLP:
+      - 0.34
+      - 0.153
+      - 0.73
+      - 0.29
+      - 0.42
+      LooperMuscle:
+      - 0.22
+      - 0.101
+      - 0.54
+      - 0.18
+      - 0.27
+    '240':
+      PPO:
+      - 0.22
+      - 0.1
+      - 0.5
+      - 0.17
+      - 0.24
+      FastSAC-MLP:
+      - 0.34
+      - 0.153
+      - 0.73
+      - 0.29
+      - 0.42
+      LooperMuscle:
+      - 0.2
+      - 0.095
+      - 0.49
+      - 0.16
+      - 0.24
+    '360':
+      PPO:
+      - 0.16
+      - 0.082
+      - 0.41
+      - 0.13
+      - 0.2
+      FastSAC-MLP:
+      - 0.34
+      - 0.153
+      - 0.73
+      - 0.29
+      - 0.42
+      LooperMuscle:
+      - 0.18
+      - 0.09
+      - 0.45
+      - 0.15
+      - 0.22

@@ -190,120 +190,158 @@ class PPOConfig:
 
 
 @dataclass(frozen=True)
-class FastSACConfig:
-    num_learning_iterations: int = 25000
-    """total timesteps of the experiments"""
+class ComposedPiConfig:
+    """Configuration for composed-pi actor (primitives + gate + cross-connect)."""
 
-    critic_learning_rate: float = 3e-4
-    """the learning rate of the critic"""
-
-    actor_learning_rate: float = 3e-4
-    """the learning rate for the actor"""
-
-    alpha_learning_rate: float = 3e-4
-    """the learning rate for the alpha"""
-
-    buffer_size: int = 1024
-    """the replay memory buffer size per environment"""
-
-    num_steps: int = 1
-    """the number of steps to use for the multi-step return"""
-
-    gamma: float = 0.97
-    """the discount factor gamma"""
-
-    tau: float = 0.125
-    """target smoothing coefficient (default: 0.005)"""
-
-    batch_size: int = 8192
-    """the batch size of sample from the replay memory"""
-
-    learning_starts: int = 10
-    """timestep to start learning"""
-
-    policy_frequency: int = 4
-    """the frequency of training policy (delayed)"""
-
-    num_updates: int = 8
-    """the number of updates to perform per step"""
-
-    target_entropy_ratio: float = 0.0
-    """the ratio of the target entropy to the number of actions"""
-
-    num_atoms: int = 101
-    """the number of atoms"""
-
-    v_min: float = -20.0
-    """the minimum value of the support"""
-
-    v_max: float = 20.0
-    """the maximum value of the support"""
-
-    critic_hidden_dim: int = 768
-    """the hidden dimension of the critic network"""
-
-    actor_hidden_dim: int = 512
-    """the hidden dimension of the actor network"""
-
-    use_symmetry: bool = False
-    """whether to use symmetry"""
-
-    alpha_init: float = 0.001
-    """the initial value of the alpha"""
-
-    use_autotune: bool = True
-    """whether to use autotune for the alpha"""
-
-    use_tanh: bool = True
-    """whether to use tanh for the action"""
-
-    log_std_max: float = 0.0
-    """the maximum value of the log std"""
-
-    log_std_min: float = -5.0
-    """the minimum value of the log std"""
-
-    compile: bool = True
-    """whether to use torch.compile."""
-
-    obs_normalization: bool = True
-    """whether to enable observation normalization"""
-
+    num_primitives: int = 4
+    adapter_hidden_dims: List[int] = field(default_factory=lambda: [256, 256])
+    adapter_output_dim: int = 256
+    enable_cortex: bool = False
+    cortex_hidden_dims: List[int] = field(default_factory=lambda: [256, 256])
+    cortex_output_dim: int = 256
+    primitive_hidden_dim: int = 512
+    primitive_output_dim: int | None = None
+    gate_hidden_dims: List[int] = field(default_factory=lambda: [128, 128])
+    activation: str = "SiLU"
     use_layer_norm: bool = True
-    """whether to use layer normalization"""
+    use_gate: bool = True
+    fixed_uniform_gate: bool = False
+    top_k: int = 0
+    use_cross: bool = False
+    use_gate_lb: bool = True
+    gate_lb_coef: float = 0.0
+    use_tau_schedule: bool = True
+    use_alpha_schedule: bool = True
+    use_beta_schedule: bool = True
+    tau: float = 1.0
+    beta: float = 0.0
+    alpha: float = 1.0
+    primitive_start_fractions: List[float] = field(default_factory=list)
+    gate_input_mode: str = "full_obs"
+    gating_mode: str = "global"
+    group2_joint_sets: List[List[int]] = field(default_factory=list)
+    enable_gate_temporal_smoothness: bool = False
+    enable_output_scale_align: bool = True
+    advanced_enabled: bool = False
+    enable_per_joint_scale: bool = False
+    per_joint_scale_min: float = 0.3
+    per_joint_scale_max: float = 1.7
+    per_joint_scale_delta: float = 0.7
+    per_joint_scale_freeze_fraction: float = 0.5
+    per_joint_scale_ramp_fraction: float = 0.1
+    per_joint_scale_init_mode: str = "semantic"
+    per_joint_scale_primary: float = 1.2
+    per_joint_scale_secondary: float = 1.05
+    per_joint_scale_non_primary: float = 0.85
+    per_joint_scale_waist: float = 0.95
+    gate_tau_min: float = 1.2
+    gate_softmax_floor_eps: float = 0.05
+    gate_lb_constant: float = 1.0
+    gate_lr_mult: float = 0.1
+    scale_lr_mult: float = 0.05
+    enable_per_expert_heads: bool = True
+    expert_joint_mask_enable: bool = False
+    enable_expert_loss: bool = True
+    expert_loss_coef: float = 0.05
+    expert_rl_grad_scale: float = 0.1
+    diversity_reward_coef: float = 0.0
+    diversity_reward_decay_fraction: float = 0.0
+    diversity_reward_start_fraction: float = 0.0
+    phase_reg_enable: bool = False
+    phase_reg_weight_max: float = 0.05
+    phase_reg_start_fraction: float = 0.0
+    phase_reg_decay_fraction: float = 0.3
+    phase_reg_end_fraction: float = 0.6
+    phase_reg_bins: int = 16
+    phase_reg_ema_beta: float = 0.1
+    gate_auto_stage_enable: bool = True
+    auto_stage_enable: bool = False
+    gate_auto_min_fraction: float = 0.05
+    gate_auto_reward_delta: float = 0.2
+    gate_auto_patience: int = 3
+    gate_auto_diversity_threshold: float = 0.85
 
+
+@dataclass(frozen=True)
+class FastSACConfig:
+    policy_type: str = "mlp"
+    num_learning_iterations: int = 25000
+    critic_learning_rate: float = 3e-4
+    actor_learning_rate: float = 3e-4
+    alpha_learning_rate: float = 3e-4
+    buffer_size: int = 1024
+    num_steps: int = 1
+    expert_replay_mode: str = "uniform"
+    expert_replay_alpha: float = 1.0
+    expert_replay_mix: float = 0.0
+    expert_replay_max_age: int = 0
+    expert_replay_age_tau: float = 0.0
+    replay_recent_ratio: float = 0.0
+    replay_recent_steps: int = 0
+    expert_replay_use_td_error: bool = False
+    expert_replay_td_error_alpha: float = 1.0
+    expert_replay_td_error_eps: float = 1e-3
+    expert_assign_top_k: int = 2
+    expert_assign_min_fraction: float = 0.2
+    expert_deferred_enable: bool = False
+    expert_deferred_body_ratio_threshold: float = 0.6
+    expert_deferred_unlock_start_fraction: float = 0.3
+    expert_deferred_unlock_end_fraction: float = 0.5
+    expert_deferred_unlock_max_ratio: float = 0.5
+    expert_deferred_holdout_max_ratio: float = 0.0
+    expert_deferred_holdout_end_fraction: float = 0.25
+    expert_resp_balance_enable: bool = False
+    expert_resp_joint_weight: float = 0.5
+    expert_resp_body_weight: float = 0.5
+    expert_resp_norm_eps: float = 1e-6
+    expert_resp_schedule_enable: bool = False
+    expert_resp_schedule_end_fraction: float = 0.3
+    expert_resp_joint_weight_start: float = 0.15
+    expert_resp_body_weight_start: float = 0.85
+    expert_difficulty_enable: bool = True
+    expert_difficulty_ema_beta: float = 0.05
+    expert_difficulty_weight_beta: float = 0.1
+    expert_difficulty_target_improve: float = 0.01
+    expert_difficulty_min_weight: float = 0.05
+    expert_difficulty_eps: float = 1e-6
+    gamma: float = 0.97
+    tau: float = 0.125
+    batch_size: int = 8192
+    learning_starts: int = 10
+    policy_frequency: int = 4
+    num_updates: int = 8
+    target_entropy_ratio: float = 0.0
+    target_entropy_ratio_schedule: List[float] = field(default_factory=list)
+    target_entropy_ratio_schedule_boundaries: List[float] = field(default_factory=list)
+    num_atoms: int = 101
+    v_min: float = -20.0
+    v_max: float = 20.0
+    critic_hidden_dim: int = 768
+    actor_hidden_dim: int = 512
+    critic_use_expert_heads: bool = False
+    critic_expert_weighted_loss: bool = False
+    use_symmetry: bool = False
+    alpha_init: float = 0.001
+    use_autotune: bool = True
+    use_tanh: bool = True
+    log_std_max: float = 0.0
+    log_std_min: float = -5.0
+    compile: bool = True
+    obs_normalization: bool = True
+    use_layer_norm: bool = True
     num_q_networks: int = 2
-    """number of Q-networks to ensemble"""
-
     max_grad_norm: float = 0.0
-    """the maximum gradient norm"""
-
     amp: bool = True
-    """whether to use amp"""
-
     amp_dtype: str = "bf16"
-    """the dtype of the amp"""
-
     weight_decay: float = 0.001
-    """the weight decay of the optimizer"""
-
     save_interval: int = 1000
-    """the interval to save the model"""
-
     logging_interval: int = 100
-    """the interval to log the metrics"""
-
     encoder_obs_key: str = "perception_obs"
-    """the key of the encoder observation. only valid if use_cnn_encoder is True"""
-
     encoder_obs_shape: tuple[int, int, int] = (1, 13, 9)
-    """the shape of the encoder observation. only valid if use_cnn_encoder is True"""
-
     use_cnn_encoder: bool = False
-    """whether to use CNN for the encoder"""
-
     actor_obs_keys: List[str] = field(default_factory=lambda: ["actor_obs"])
     critic_obs_keys: List[str] = field(default_factory=lambda: ["critic_obs"])
+    composed_pi: ComposedPiConfig = field(default_factory=ComposedPiConfig)
 
 
 @dataclass(frozen=True)

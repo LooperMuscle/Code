@@ -42,6 +42,20 @@ motion_config_w_object = replace(
     motion_file="holosoma/data/motions/g1_29dof/whole_body_tracking/sub3_largebox_003_mj_w_obj.npz",
 )
 
+init_pose_config_holosoma_align = replace(
+    init_pose_config,
+    dof_pos=0.16,
+    root_pos=[0.08, 0.08, 0.02],
+    root_rot=[0.15, 0.15, 0.35],
+    root_lin_vel=[0.5, 0.5, 0.2],
+    root_ang_vel=[0.52, 0.52, 0.78],
+)
+
+motion_config_holosoma_align = replace(
+    motion_config,
+    noise_to_initial_pose=init_pose_config_holosoma_align,
+)
+
 g1_29dof_wbt_command = CommandManagerCfg(
     params={},
     setup_terms={
@@ -76,7 +90,20 @@ g1_29dof_wbt_command_w_object = replace(
     },
 )
 
+g1_29dof_wbt_command_holosoma_align = replace(
+    g1_29dof_wbt_command,
+    setup_terms={
+        "motion_command": CommandTermCfg(
+            func="holosoma.managers.command.terms.wbt:MotionCommand",
+            params={
+                "motion_config": motion_config_holosoma_align,
+            },
+        )
+    },
+)
+
 __all__ = [
     "g1_29dof_wbt_command",
+    "g1_29dof_wbt_command_holosoma_align",
     "g1_29dof_wbt_command_w_object",
 ]

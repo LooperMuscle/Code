@@ -99,7 +99,7 @@ def load_saved_experiment_config(checkpoint_cfg: CheckpointConfig) -> tuple[Expe
 def _load_config_from_checkpoint(checkpoint_path: Path) -> tuple[ExperimentConfig, str | None]:
     """Attempt to load the serialized ExperimentConfig from a checkpoint file."""
 
-    checkpoint_contents = torch.load(checkpoint_path, map_location="cpu")
+    checkpoint_contents = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
     config_data = checkpoint_contents["experiment_config"]
     return ExperimentConfig(**config_data), checkpoint_contents.get("wandb_run_path")
 

@@ -1,5 +1,7 @@
 """Whole Body Tracking randomization presets for the G1 robot."""
 
+from dataclasses import replace
+
 from holosoma.config_types.randomization import RandomizationManagerCfg, RandomizationTermCfg
 
 robot_state_dr_at_setup = {
@@ -141,4 +143,37 @@ g1_29dof_wbt_randomization_w_object = RandomizationManagerCfg(
     },
 )
 
-__all__ = ["g1_29dof_wbt_randomization", "g1_29dof_wbt_randomization_w_object"]
+g1_29dof_wbt_randomization_holosoma_align = RandomizationManagerCfg(
+    setup_terms={
+        **base_setup_terms,
+        "actuator_randomizer_state": replace(
+            base_setup_terms["actuator_randomizer_state"],
+            params={
+                "kp_range": [0.8, 1.2],
+                "kd_range": [0.8, 1.2],
+                "rfi_lim_range": [1.0, 1.0],
+                "enable_pd_gain": True,
+                "enable_rfi_lim": False,
+            },
+        ),
+    },
+    reset_terms={
+        **base_reset_terms,
+        "randomize_dof_state": replace(
+            base_reset_terms["randomize_dof_state"],
+            params={
+                "joint_pos_scale_range": [1.0, 1.0],
+                "joint_vel_range": [0.0, 0.0],
+                "joint_pos_bias_range": [-0.04, 0.04],
+                "randomize_dof_pos_bias": True,
+            },
+        ),
+    },
+    step_terms={**base_step_terms},
+)
+
+__all__ = [
+    "g1_29dof_wbt_randomization",
+    "g1_29dof_wbt_randomization_w_object",
+    "g1_29dof_wbt_randomization_holosoma_align",
+]

@@ -1,0 +1,4 @@
+method,time_min,body_error_m,body_error_std,joint_error_rad,norm_reward
+FastSAC-MLP,15.0,0.153,0.057,0.401,0.648
+LooperMuscle,45.0,0.101,0.038,0.285,0.876
+PPO,360.0,0.082,0.031,0.243,1.0

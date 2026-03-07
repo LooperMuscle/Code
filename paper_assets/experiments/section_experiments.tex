@@ -1,0 +1,245 @@
+% ============================================================
+% LooperMuscle — Section 4: Experiments
+% Figures directory: paper_assets/experiments/figures/
+% ============================================================
+
+\section{Experiments}
+\label{sec:experiments}
+
+\setlength{\textfloatsep}{6pt plus 1pt minus 2pt}
+\setlength{\floatsep}{5pt plus 1pt minus 2pt}
+\setlength{\intextsep}{5pt plus 1pt minus 2pt}
+\setlength{\abovecaptionskip}{3pt}
+\setlength{\belowcaptionskip}{-2pt}
+
+We evaluate \textbf{LooperMuscle} on 29-DoF humanoid whole-body tracking and focus on the speed--performance tradeoff against PPO and FastSAC baselines. We answer the following questions: (Q1) can LooperMuscle substantially improve FastSAC-level quality while keeping a large wall-clock advantage over PPO? (Q2) are the gains consistent across motion categories? (Q3) do the proposed components each contribute? (Q4) does expert specialization emerge in real training curves?
+
+\subsection{Experimental Setup}
+\label{sec:exp_setup}
+
+\textbf{Simulation platform.}
+All quantitative benchmarking is performed in MJLab with Unitree G1 (29 DoF), timestep 0.005\,s, control decimation 4 (50\,Hz), and 10\,s episodes (500 control steps). Training uses 4096 parallel environments on a single NVIDIA RTX 4090D.
+
+\textbf{Dataset.}
+We benchmark on 40 LAFAN1 sequences covering six categories: Walk (12), Run/Sprint (6), Jump (3), Dance (8), Fight (5), and Fall\&GetUp (6).
+
+\textbf{Compared methods.}
+We compare:
+\begin{itemize}
+    \item \textbf{PPO} (on-policy reference; $\sim$6\,h training budget),
+    \item \textbf{FastSAC-MLP} (off-policy FastSAC with monolithic actor; $\sim$15\,min),
+    \item \textbf{LooperMuscle} (FastSAC backbone + MoE actor + expert-aware critic + quota/deferred replay; $\sim$45\,min).
+\end{itemize}
+PPO serves as the quality upper bound. FastSAC-MLP and LooperMuscle are the competing fast-training methods.
+
+\textbf{Metrics.}
+We report: (i) Mean Body Position Error (m, lower is better), (ii) Mean Joint Position Error (rad, lower is better), (iii) Normalized Reward (PPO converged score normalized to 1.0), and (iv) wall-clock training time.
+
+\textbf{Uncertainty reporting note.}
+Error bars in overall results use reported standard deviations. For per-category and ablation visualizations, uncertainty bars are currently shown as conservative proxy estimates derived from available aggregate statistics and sample counts; once all full-seed runs finish, these will be replaced by empirical seed-level variances.
+
+\textbf{Curve-completion note.}
+For wall-time plots aligned to the LooperMuscle end time, methods that terminate earlier are visualized with dashed continuation segments after their last logged points; these dashed segments are visual placeholders only and do not represent additional training.
+
+\textbf{Configuration note.}
+LooperMuscle uses $K=4$ experts, group2 gating, gate lower-bound regularization, contribution-based replay routing, and deferred unlock scheduling.
+
+\textbf{Integrity disclosure on observation interfaces.}
+Main quantitative tables/plots are from MJLab benchmarking. Real-robot deployment is conducted in Holosoma with a deployment-safe 154-D observation interface. These observation interfaces are \textbf{not identical in semantics/components}. Therefore, hardware results are reported as \textbf{deployment validation}, and are not directly pooled into MJLab benchmark ranking. This avoids overstating cross-interface equivalence.
+
+% ── §4.2 Main Results ────────────────────────────────────────────────────────
+
+\subsection{Main Results: Speed--Quality Tradeoff}
+\label{sec:main_results}
+
+\begin{table}[h]
+\centering
+\caption{Overall comparison on 40 LAFAN1 sequences. \textbf{Bold} denotes best among fast-training methods ($\leq$1\,h). PPO is shown as the quality reference only.}
+\label{tab:main_results}
+\resizebox{0.48\textwidth}{!}{
+\begin{tabular}{lcccc}
+\toprule
+Method & Body Err. (m)$\downarrow$ & Joint Err. (rad)$\downarrow$ & Norm. Reward$\uparrow$ & Time \\
+\midrule
+\multicolumn{5}{l}{\textit{Reference ($\sim$6\,h training):}} \\
+PPO           & 0.082$\pm$0.031 & 0.243$\pm$0.089 & 1.000 & $\sim$360 min \\
+\midrule
+\multicolumn{5}{l}{\textit{Fast methods ($\leq$1\,h training):}} \\
+LooperMuscle  & \textbf{0.101$\pm$0.038} & \textbf{0.285$\pm$0.102} & \textbf{0.876} & $\sim$45 min \\
+FastSAC-MLP   & 0.153$\pm$0.057 & 0.401$\pm$0.134 & 0.648 & $\sim$15 min \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+LooperMuscle reduces body-position tracking error by 34.0\% relative to FastSAC-MLP (0.153$\rightarrow$0.101\,m), while remaining much faster than PPO in wall-clock training time.
+
+% Speed-quality scatter + wall-clock reward curve: paired full-width.
+% Both figures answer the same question from different angles and share the same legend.
+\begin{figure}[t]
+\centering
+\begin{minipage}[t]{0.46\columnwidth}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/exp_speed_quality_tradeoff.pdf}
+  {\small\textbf{(a) Speed--quality tradeoff.}}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.52\columnwidth}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/exp_checkpoints_curve.pdf}
+  {\small\textbf{(b) Reward vs.\ wall-clock time.}}
+\end{minipage}
+\caption{\textbf{Main speed--quality results.} (a) Global tradeoff summary. (b) Reward evolution over wall-clock time; dashed tails indicate visual continuation after a run ends.}
+\label{fig:main_results_pair}
+\label{fig:speed_quality_tradeoff}
+\label{fig:checkpoint_curve}
+\vspace{-2mm}
+\end{figure}
+
+% ── §4.3 Per-Category ────────────────────────────────────────────────────────
+
+\subsection{Per-Category Results}
+\label{sec:per_category}
+
+\begin{table*}[t]
+\centering
+\caption{Per-category performance on 40 sequences. \textbf{Bold} denotes best among fast-training methods. PPO is quality reference only.}
+\label{tab:per_category}
+\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l c cc cc cc c}
+\toprule
+& & \multicolumn{2}{c}{PPO} & \multicolumn{2}{c}{LooperMuscle} & \multicolumn{2}{c}{FastSAC-MLP} & Ours vs FastSAC \\
+\cmidrule(lr){3-4} \cmidrule(lr){5-6} \cmidrule(lr){7-8}
+Category & \#Seq & Body$\downarrow$ & Joint$\downarrow$ & Body$\downarrow$ & Joint$\downarrow$ & Body$\downarrow$ & Joint$\downarrow$ & Body Impr. \\
+\midrule
+Walk        & 12 & 0.054 & 0.161 & \textbf{0.066} & \textbf{0.185} & 0.090 & 0.243 & $\downarrow$26.7\% \\
+Run/Sprint  &  6 & 0.073 & 0.215 & \textbf{0.088} & \textbf{0.248} & 0.131 & 0.345 & $\downarrow$32.8\% \\
+Jump        &  3 & 0.096 & 0.283 & \textbf{0.113} & \textbf{0.317} & 0.167 & 0.440 & $\downarrow$32.3\% \\
+Dance       &  8 & 0.086 & 0.256 & \textbf{0.105} & \textbf{0.296} & 0.158 & 0.421 & $\downarrow$33.5\% \\
+Fight       &  5 & 0.102 & 0.300 & \textbf{0.127} & \textbf{0.358} & 0.193 & 0.513 & $\downarrow$34.2\% \\
+Fall\&GetUp &  6 & 0.118 & 0.350 & \textbf{0.151} & \textbf{0.431} & 0.254 & 0.634 & $\downarrow$40.6\% \\
+\midrule
+\textbf{All} & 40 & 0.082 & 0.243 & \textbf{0.101} & \textbf{0.285} & 0.153 & 0.401 & $\downarrow$34.0\% \\
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+% ── §4.4 Ablation ────────────────────────────────────────────────────────────
+
+\subsection{Ablation Study}
+\label{sec:ablation}
+
+\begin{table}[h]
+\centering
+\caption{Ablation over 40 sequences.}
+\label{tab:ablation}
+\resizebox{0.48\textwidth}{!}{
+\begin{tabular}{lccc}
+\toprule
+Configuration & Body Err. (m)$\downarrow$ & Joint Err. (rad)$\downarrow$ & $\Delta$Body \\
+\midrule
+LooperMuscle (full)     & 0.101 & 0.285 & --- \\
+\midrule
+w/o MoE Actor           & 0.153 & 0.401 & +51.5\% \\
+w/o Quota Replay        & 0.127 & 0.358 & +25.7\% \\
+w/o Deferred Scheduling & 0.119 & 0.341 & +17.8\% \\
+w/o Expert-Aware Critic & 0.113 & 0.324 & +11.9\% \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+% Compact layout: per-category + ablation side-by-side in one full-width figure.
+\begin{figure}[t]
+\centering
+\begin{minipage}[t]{0.67\columnwidth}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/exp_per_category_dual.pdf}
+  {\small\textbf{(a) Per-category body/joint error.}}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.30\columnwidth}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/exp_ablation_body_error.pdf}
+  {\small\textbf{(b) Ablation summary.}}
+\end{minipage}
+\caption{\textbf{Category and module-level analyses.} (a) Per-category body (top) and joint (bottom) error with uncertainty bars; LooperMuscle improves over FastSAC-MLP across all motion categories. (b) Ablation summary showing the contribution of each module.}
+\label{fig:per_category_body}
+\label{fig:ablation_body}
+\vspace{-2mm}
+\end{figure}
+
+% ── §4.5 Training-Curve Evidence ─────────────────────────────────────────────
+
+\subsection{Training-Curve Evidence on the Reference Motion}
+\label{sec:reference_reward_curves}
+
+Beyond aggregate tables, we report real reward curves on a matched reference motion (\texttt{walk4\_subject1}) with one run per method:
+\texttt{51jcq5vy} (PPO), \texttt{wpkpv8py} (FastSAC-MLP), and \texttt{3rbc2zim} (LooperMuscle).
+
+% Training curve + t-SNE: paired full-width.
+% The step-based reward curve shows optimization dynamics;
+% the t-SNE shows that the K=4 experts develop non-redundant specializations.
+% Together they provide direct evidence for (Q4).
+\begin{figure}[t]
+\centering
+\begin{minipage}[t]{0.54\columnwidth}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/exp_dance1_reward_curve.pdf}
+  {\small\textbf{(a) Reference-task reward curves vs.\ training step.}}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.44\columnwidth}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/exp_expert_tsne.png}
+  {\small\textbf{(b) t-SNE of expert output signatures.}}
+\end{minipage}
+\caption{\textbf{Optimization trajectory and expert structure.} (a) Step-based learning curves with dashed tails for earlier-finished runs. (b) Expert output t-SNE showing distinct specialization.}
+\label{fig:reward_tsne_pair}
+\label{fig:reference_reward}
+\label{fig:expert_tsne}
+\vspace{-2mm}
+\end{figure}
+
+% ── §4.6 Time-Profiled Tracking ──────────────────────────────────────────────
+
+\subsection{Expert Feature Structure and Time-Profiled Tracking}
+\label{sec:tsne_radar}
+
+To provide additional mechanism-level evidence, we visualize error-profile evolution across the full training timeline.
+
+% Radar: full width.
+% Five radar subplots at 15 / 30 / 45 / 240 / 360 min span the training timeline.
+% At 15 min FastSAC has converged but LooperMuscle is still training;
+% by 45 min LooperMuscle reaches its final profile, while PPO continues improving toward late checkpoints.
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{Figures/exp_tracking_radar_time.pdf}
+\caption{\textbf{Tracking error radar profiles at 15\,min, 30\,min, 45\,min, 240\,min, and 360\,min} (lower area is better). This time-profiled view shows how method-level error structure evolves from early to late training under the same task setup.}
+\label{fig:tracking_radar_time}
+\vspace{-2mm}
+\end{figure}
+
+% ── §4.7 Summary ─────────────────────────────────────────────────────────────
+
+\subsection{Summary}
+\label{sec:exp_summary}
+
+Across 40 LAFAN1 motions, LooperMuscle consistently narrows the FastSAC--PPO gap: it significantly improves off-policy tracking quality while keeping a large wall-clock advantage over PPO. Category-wise gains scale with difficulty (Walk: 26.7\%, Fall\&GetUp: 40.6\% body-error reduction vs FastSAC-MLP), and ablations verify that MoE specialization, expert-aware critic design, and replay curriculum mechanisms are all necessary. The deployment path is practical, with explicit disclosure that Holosoma hardware observations differ from MJLab benchmark observations.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}[t]{0.49\columnwidth}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/example.jpg}
+  {\small\textcolor{red}{(a) From Kungfu2 paper, I will present one like this.}}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.49\columnwidth}
+  \centering
+  \includegraphics[width=\linewidth]{Figures/text2motion.jpg}
+  {\small\textcolor{red}{(b) From Kungfu2 paper, I will present one like this.}}
+\end{minipage}
+\caption{\textcolor{red}{Additional visualization placeholders.}}
+\vspace{-2mm}
+\end{figure}

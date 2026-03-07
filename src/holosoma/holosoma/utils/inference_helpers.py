@@ -62,12 +62,22 @@ def _extract_actor_model_and_input_dim(actor_wrapper) -> Tuple[torch.nn.Module, 
     The returned actor_model includes observation normalization if present,
     so it can be called directly with raw observations.
     """
-    # If it's already a complete wrapper (from actor_onnx_wrapper), use it directly
+    # If it's already a complete wrapper (from actor_onnx_wrapper), use it directly.
+    # For wrappers that include an observation normalizer (e.g. FastSAC composed-pi),
+    # infer the ONNX input dimension from the normalizer state rather than actor internals.
+    # Actor internals may only expose a subset dim (e.g. primitive branch without gate obs).
     if hasattr(actor_wrapper, "forward") and hasattr(actor_wrapper, "actor"):
         # Use the complete wrapper that includes obs normalization
         complete_model = actor_wrapper
-        # Find input dim from the inner actor
-        input_dim = _find_input_dim_from_module(actor_wrapper.actor)
+        input_dim: int | None = None
+        obs_normalizer = getattr(actor_wrapper, "obs_normalizer", None)
+        if obs_normalizer is not None:
+            mean = getattr(obs_normalizer, "_mean", None)
+            if isinstance(mean, torch.Tensor) and mean.ndim >= 2:
+                input_dim = int(mean.shape[-1])
+        if input_dim is None:
+            # Fallback for wrappers without normalization.
+            input_dim = _find_input_dim_from_module(actor_wrapper.actor)
         return complete_model, input_dim
 
     # Otherwise, extract the inner actor and find its input dimension

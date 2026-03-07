@@ -179,9 +179,103 @@ g1_29dof_wbt_fast_sac_w_object = replace(
     ),
 )
 
+g1_29dof_wbt_fast_sac_ibx4wn0y = replace(
+    g1_29dof_wbt_fast_sac,
+    training=replace(
+        g1_29dof_wbt_fast_sac.training,
+        name="g1_29dof_wbt_fast_sac_ibx4wn0y_manager",
+    ),
+    algo=replace(
+        algo.fast_sac,
+        config=replace(
+            algo.fast_sac.config,
+            policy_type="composed_pi",
+            num_learning_iterations=100000,
+            # Keep FastSAC core hyper-params aligned with mjlab ibx4wn0y.
+            gamma=0.97,
+            tau=0.125,
+            policy_frequency=4,
+            num_updates=8,
+            num_atoms=101,
+            target_entropy_ratio=0.0,
+            actor_obs_keys=["actor_obs", "gate_obs"],
+            critic_obs_keys=["critic_obs"],
+            # WBT observation terms do not provide a complete mirror map yet.
+            use_symmetry=False,
+            expert_replay_mode="quota_contrib",
+            expert_replay_alpha=1.0,
+            expert_replay_mix=0.0,
+            replay_recent_ratio=0.0,
+            replay_recent_steps=512,
+            critic_use_expert_heads=True,
+            critic_expert_weighted_loss=False,
+            expert_replay_use_td_error=False,
+            expert_deferred_enable=True,
+            expert_deferred_body_ratio_threshold=0.2,
+            expert_deferred_holdout_max_ratio=0.8,
+            expert_deferred_holdout_end_fraction=0.4,
+            expert_deferred_unlock_start_fraction=0.35,
+            expert_deferred_unlock_end_fraction=0.6,
+            expert_deferred_unlock_max_ratio=1.0,
+            composed_pi=replace(
+                algo.fast_sac.config.composed_pi,
+                advanced_enabled=True,
+                enable_per_joint_scale=True,
+                enable_output_scale_align=True,
+                gate_input_mode="structured",
+                gating_mode="group2",
+                gate_auto_stage_enable=False,
+                use_gate_lb=True,
+                gate_lb_coef=0.05,
+                enable_expert_loss=False,
+                enable_per_expert_heads=True,
+            ),
+        ),
+    ),
+    observation=observation.g1_29dof_wbt_observation_composed_pi,
+)
+
+g1_29dof_wbt_fast_sac_ibx4wn0y_holosoma_align = replace(
+    g1_29dof_wbt_fast_sac_ibx4wn0y,
+    training=replace(
+        g1_29dof_wbt_fast_sac_ibx4wn0y.training,
+        name="g1_29dof_wbt_fast_sac_ibx4wn0y_holosoma_align_manager",
+    ),
+    algo=replace(
+        g1_29dof_wbt_fast_sac_ibx4wn0y.algo,
+        config=replace(
+            g1_29dof_wbt_fast_sac_ibx4wn0y.algo.config,
+            actor_obs_keys=["actor_obs"],
+            replay_recent_steps=0,
+            critic_use_expert_heads=False,
+            expert_deferred_enable=False,
+            composed_pi=replace(
+                g1_29dof_wbt_fast_sac_ibx4wn0y.algo.config.composed_pi,
+                gate_input_mode="full_obs",
+            ),
+        ),
+    ),
+    observation=observation.g1_29dof_wbt_observation,
+    # Keep command/randomization aligned with the stable WBT baseline by default.
+    command=command.g1_29dof_wbt_command,
+    randomization=randomization.g1_29dof_wbt_randomization,
+)
+
+g1_29dof_wbt_fast_sac_ibx4wn0y_holosoma_align_w_phase_vels = replace(
+    g1_29dof_wbt_fast_sac_ibx4wn0y_holosoma_align,
+    training=replace(
+        g1_29dof_wbt_fast_sac_ibx4wn0y_holosoma_align.training,
+        name="g1_29dof_wbt_fast_sac_ibx4wn0y_holosoma_align_w_phase_vels_manager",
+    ),
+    observation=observation.g1_29dof_wbt_observation_w_phase_vels,
+)
+
 __all__ = [
     "g1_29dof_wbt",
     "g1_29dof_wbt_fast_sac",
+    "g1_29dof_wbt_fast_sac_ibx4wn0y",
+    "g1_29dof_wbt_fast_sac_ibx4wn0y_holosoma_align",
+    "g1_29dof_wbt_fast_sac_ibx4wn0y_holosoma_align_w_phase_vels",
     "g1_29dof_wbt_fast_sac_w_object",
     "g1_29dof_wbt_w_object",
 ]

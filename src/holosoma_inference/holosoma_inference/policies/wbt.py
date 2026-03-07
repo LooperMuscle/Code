@@ -52,6 +52,8 @@ class WholeBodyTrackingPolicy(BasePolicy):
         self._stiff_hold_active = True
         self.robot_yaw_offset = 0.0
         self.motion_yaw_offset = 0.0
+        self._policy_warmup_count = 0
+        self._policy_warmup_steps = 50
 
         super().__init__(config)
 
@@ -263,6 +265,14 @@ class WholeBodyTrackingPolicy(BasePolicy):
         self.last_policy_action = policy_action.copy()
         # scale policy action
         self.scaled_policy_action = policy_action * self.policy_action_scale
+        # soft start: blend from current DOF position to policy target during warmup
+        if self._policy_warmup_count < self._policy_warmup_steps:
+            current_dof = robot_state_data[:, 7:7 + self.num_dofs]
+            q_policy = self.scaled_policy_action + self.default_dof_angles
+            blend = self._policy_warmup_count / float(self._policy_warmup_steps)
+            q_blended = current_dof * (1.0 - blend) + q_policy * blend
+            self.scaled_policy_action = q_blended - self.default_dof_angles
+            self._policy_warmup_count += 1
         # update motion timestep
         self._set_motion_timestep()
 
@@ -282,6 +292,7 @@ class WholeBodyTrackingPolicy(BasePolicy):
     def _handle_start_policy(self):
         super()._handle_start_policy()
         self._stiff_hold_active = False
+        self._policy_warmup_count = 0
         self._capture_robot_yaw_offset()
         self._capture_motion_yaw_offset(self.ref_quat_xyzw_0)
 
