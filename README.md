@@ -2,46 +2,36 @@
 
 **Fast and Stable Learning of Humanoid Whole-Body Tracking via Structured Mixture-of-Experts**
 
-Boyi Liu<sup>1,2</sup>, Qijin Li<sup>1</sup>, Tianqi Yu<sup>1</sup>, Qinrui Yan<sup>1</sup>, and Xingxing Zuo<sup>3</sup>
-
-<sup>1</sup> DeepMirror Inc., <sup>2</sup> HKUST, <sup>3</sup> MBZUAI
-
 [[Project Page](https://loopermuscle.github.io)]
 
 ## Overview
 
-LooperMuscle is a reinforcement learning framework for fast and stable humanoid whole-body tracking. It closes the speed-performance gap between FastSAC and PPO by combining:
+This repository primarily provides the deployment stack for LooperMuscle, a reinforcement learning framework for fast and stable humanoid whole-body tracking. It includes inference, simulation evaluation, real-robot deployment, and motion-retargeting tools built on Holosoma.
 
-- a structured mixture-of-experts actor with anti-collapse gating;
-- an expert-aware distributional critic; and
-- contribution-routed replay with deferred curriculum scheduling.
+LooperMuscle combines a structured mixture-of-experts actor, an expert-aware distributional critic, and contribution-routed replay with deferred curriculum scheduling.
 
-The resulting policy trains in about 45 minutes in simulation and transfers to a Unitree G1 for expressive whole-body motion tracking.
+## Deployment
 
-## Codebase
+The policy is deployed on a Unitree G1 through the Holosoma runtime stack. The deployable policy uses a 154-dimensional observation interface containing only onboard-estimable signals, including IMU measurements, joint encoder readings, and motion-reference features relative to the robot base. It outputs target positions for 29 joints at 50 Hz through ONNX inference.
 
-This repository is built on Holosoma and provides training, inference, deployment, and motion-retargeting tools for humanoid robots.
-
-- [Training guide](src/holosoma/README.md)
-- [Inference and deployment](src/holosoma_inference/README.md)
-- [Motion retargeting](src/holosoma_retargeting/README.md)
-
-## Quick Start
-
-Choose the setup script for your workflow:
+- [Inference and deployment guide](src/holosoma_inference/README.md)
+- [Motion-retargeting guide](src/holosoma_retargeting/README.md)
 
 ```bash
-bash scripts/setup_isaacgym.sh   # Isaac Gym training
-bash scripts/setup_isaacsim.sh   # Isaac Sim training
-bash scripts/setup_mujoco.sh     # MJWarp / MuJoCo
-bash scripts/setup_inference.sh  # Inference and deployment
+bash scripts/setup_inference.sh
 ```
 
-See the guides above for training and deployment examples.
+## Training
+
+The quantitative benchmark and algorithm evaluation in the paper are performed in MJLab on a 29-DoF Unitree G1 with 4,096 parallel environments. MJLab uses privileged simulator observations that are unavailable on real hardware.
+
+For hardware deployment, the policy is retrained from scratch with the Holosoma deployable observation interface while retaining the same LooperMuscle architecture, components, and training recipe. The MJLab checkpoint is therefore not transferred directly to the robot.
+
+- [Training guide](src/holosoma/README.md)
 
 ## Citation
 
-The paper and BibTeX entry will be added after the public release. If you use this project, please cite **LooperMuscle**.
+The paper and BibTeX entry will be added after the public release.
 
 ## License
 
